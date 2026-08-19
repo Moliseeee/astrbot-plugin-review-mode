@@ -4,4 +4,4 @@ desc: 拦截微信消息，调用 LLM 生成 AI 建议回复，经号主审核�
 help: 回复「发」「改：xxx」「跳过」「队列」管理待审消息
 version: v1.0.0
 author: Molise
-repo: https://github.com/Molise/astrbot-plugin-review-mode
+repo: https://github.com/Moliseeee/astrbot-plugin-review-mode
