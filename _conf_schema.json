@@ -1,0 +1,65 @@
+{
+  "inbound_platform": {
+    "description": "消息入口平台实例 ID（微信消息从哪个平台进来）",
+    "hint": "例如 aiocqhttp 桥接的 wechat_bridge；用 event.get_platform_id() 查实际值",
+    "type": "string",
+    "default": "wechat_bridge"
+  },
+  "review_platform": {
+    "description": "审核通道平台实例 ID（号主与 bot 的会话所在平台）",
+    "hint": "例如微信 iLink 平台 weixin_personal_horh",
+    "type": "string",
+    "default": "weixin_personal_horh"
+  },
+  "admin_ids": {
+    "description": "号主（管理员）的平台用户 ID，多个用逗号分隔",
+    "hint": "必须填写，否则审核通知无法推送",
+    "type": "string",
+    "default": ""
+  },
+  "review_chat_id": {
+    "description": "审核消息发送目标会话 ID（留空则自动使用第一个 admin_id）",
+    "hint": "留空则自动使用管理员私聊会话",
+    "type": "string",
+    "default": ""
+  },
+  "llm_api_base": {
+    "description": "LLM API 地址（OpenAI 兼容格式）",
+    "hint": "例如 http://127.0.0.1:8642/v1/chat/completions 或 https://api.deepseek.com/v1/chat/completions",
+    "type": "string",
+    "default": "http://127.0.0.1:8642/v1/chat/completions"
+  },
+  "llm_api_key": {
+    "description": "LLM API Key",
+    "hint": "必填",
+    "type": "string",
+    "default": "sk-xxx"
+  },
+  "llm_model": {
+    "description": "LLM 模型名",
+    "type": "string",
+    "default": "deepseek-v4-flash"
+  },
+  "owner_name": {
+    "description": "号主称呼（AI 以号主口吻生成建议回复）",
+    "type": "string",
+    "default": "号主"
+  },
+  "bot_name": {
+    "description": "bot 昵称（用于指令文案）",
+    "type": "string",
+    "default": "小助手"
+  },
+  "quiet_hours": {
+    "description": "夜间免打扰时段，格式「开始-结束」",
+    "hint": "例如 23-7 表示 23:00 到次日 07:00 不推送通知",
+    "type": "string",
+    "default": "23-7"
+  },
+  "review_enabled": {
+    "description": "审核模式开关",
+    "hint": "关闭后消息正常自动回复，不再拦截审核",
+    "type": "bool",
+    "default": true
+  }
+}

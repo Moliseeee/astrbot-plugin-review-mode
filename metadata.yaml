@@ -1,0 +1,7 @@
+name: astrbot_plugin_review_mode
+display_name: 消息审核模式
+desc: 拦截微信消息，调用 LLM 生成 AI 建议回复，经号主审核后才发送。支持私聊/群聊、待审队列、夜间免打扰、失败自动补推。绝不代发。
+help: 回复「发」「改：xxx」「跳过」「队列」管理待审消息
+version: v1.0.0
+author: Molise
+repo: https://github.com/Molise/astrbot-plugin-review-mode

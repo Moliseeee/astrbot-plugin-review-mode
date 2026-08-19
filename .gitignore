@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# 运行时数据（绝不提交）
+review.log
+review_queue.json
+checkins.json
+plugin_data/
+
+# 本地抓取/临时目录
+_server_fetch/
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
