@@ -8,9 +8,11 @@
 
 功能：
   - 私聊/群聊 @bot 消息拦截审核，群聊未 @bot 放行
-  - 对话块合并通知（同会话短时间多条消息合并成一条审核通知）
+  - **每小时汇总推送（v1.1.0）**：审核通知不再逐条实时推送，每小时整点把队列里
+    所有「待审且未推送过」的消息拼成一条 📬 汇总推送；1 小时内无新通知则不推送；
+    推送成功的消息打 notified 标记，之后永不再推
   - 夜间免打扰：23:00-07:00 消息进队列但不推送（早上统一查看）
-  - 失败自动补推：审核通知推送失败标记 push_failed，号主下次发消息时自动重推
+  - 失败自动补推：汇总推送失败标记 push_failed，号主下次发消息时自动以汇总形态重推
   - 通知压缩、学习打卡、群聊 AI 总结
 
 ⚠️ 所有环境相关配置（平台实例 ID、管理员 ID、LLM 地址/key）请通过
@@ -124,8 +126,10 @@ class ReviewModePlugin(Star):
         self.checkin_file = self.data_dir / "checkins.json"
         self.checkins = self._load_checkins()
         self.admins = self.context.get_config().get("admins_id", [])
-        logger.info(f"[review_mode] 插件加载完成，管理员: {self.admin_ids}")
-        _log("插件加载完成")
+        # 小时汇总推送循环任务（惰性启动：第一条消息进来时创建）
+        self._digest_task = None
+        logger.info(f"[review_mode] 插件加载完成 (v1.1.0 小时汇总推送)，管理员: {self.admin_ids}")
+        _log("插件加载完成 (v1.1.0 小时汇总推送)")
 
     def _load_queue(self):
         try:
@@ -355,13 +359,10 @@ class ReviewModePlugin(Star):
         item["suggested"] = await self._call_hermes(text, context_info=source_label)
         self._save_queue()
 
-        # 夜间免打扰：消息进队列但不推通知
-        if self._is_quiet_time():
-            _log(f"[QUIET] 夜间免打扰，不推送 #{item['id']}（早上统一查看）")
-            return
-
-        # 发送审核通知给管理员（审核平台会话）
-        await self._notify_review(item)
+        # v1.1.0：不再逐条立即推送——审核通知改为每小时汇总推送（_hourly_digest_loop）
+        # 消息只入队+生成建议，等到整点由汇总任务统一推送；推送过的消息打 notified 标记永不再推
+        _log(f"[QUEUED] #{item['id']} 已入队并生成建议，等待小时汇总推送")
+        self._ensure_digest_loop()
 
     def _queue_text(self, item) -> str:
         return (
@@ -377,14 +378,54 @@ class ReviewModePlugin(Star):
             return self.review_chat_id
         return self.admin_ids[0] if self.admin_ids else ""
 
-    async def _notify_review(self, item):
-        """把审核消息发到号主私聊（审核平台）。失败时标记 push_failed，等待自动补推。"""
-        text = (
-            f"📬 消息转发 #{item['id']}\n"
-            f"{self._queue_text(item)}\n"
-            f"────────\n"
-            f"（已转给你，未代发。回复「跳过」可忽略此条）"
-        )
+    def _ensure_digest_loop(self):
+        """惰性启动小时汇总循环（避免插件重载时重复创建）。"""
+        if self._digest_task is None or self._digest_task.done():
+            self._digest_task = asyncio.create_task(self._hourly_digest_loop())
+            _log("[DIGEST] 小时汇总循环已启动")
+
+    async def _hourly_digest_loop(self):
+        """每小时整点触发一次汇总推送。无未推送消息则不推，推送过的消息不再推。"""
+        while True:
+            try:
+                # 对齐下一个整点触发
+                now = time.time()
+                nxt = (now // 3600 + 1) * 3600
+                await asyncio.sleep(nxt - now + 1)
+                await self._hourly_digest()
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"[review_mode] 小时汇总循环异常: {e}")
+                _log(f"[DIGEST_ERR] {e}")
+                await asyncio.sleep(60)
+
+    async def _hourly_digest(self, force: bool = False):
+        """汇总推送：把队列里所有「pending 且未推送过(notified 为空)」的消息拼成一条推给号主。
+
+        - 推送成功 → 全部打 notified 标记，之后永不再推（满足「推送过的消息不再推送」）
+        - 推送失败 → 标记 push_failed，等待号主发消息时补推
+        - 无待推消息 → 不推送（满足「1小时内没有通知则不推送」）
+        - force=True（号主发消息补推时）忽略夜间免打扰
+        """
+        if self._is_quiet_time() and not force:
+            _log("[DIGEST] 夜间免打扰时段，跳过汇总推送")
+            return
+        # 待推 = pending 且未 notified（推送过的消息不再推送）
+        pending = [
+            it for it in self.queue
+            if it.get("status") == "pending" and not it.get("notified")
+        ]
+        if not pending:
+            _log("[DIGEST] 无未推送的待审消息，跳过")
+            return
+        lines = [f"📬 审核汇总（{len(pending)} 条待审）"]
+        for it in pending:
+            lines.append("────────")
+            lines.append(self._queue_text(it))
+        lines.append("────────")
+        lines.append("（已转给你，未代发。回复「跳过」忽略，回复「发 N」代发）")
+        text = "\n".join(lines)
         chain = MessageChain([Plain(text)])
         target = self._review_target_id()
         if not target:
@@ -403,31 +444,28 @@ class ReviewModePlugin(Star):
                 await self.context.send_message(f"{self.review_platform}:FriendMessage:{target}", chain)
                 ok = True
         except Exception as e:
-            logger.error(f"[review_mode] 发送审核通知失败: {e}")
-            _log(f"[PUSH_ERR] #{item['id']} 异常: {str(e)[:200]}")
+            logger.error(f"[review_mode] 汇总推送失败: {e}")
+            _log(f"[PUSH_ERR] 汇总推送异常: {str(e)[:200]}")
             ok = False
-        if not ok:
-            item["push_failed"] = True
+        if ok:
+            for it in pending:
+                it["notified"] = time.strftime("%m-%d %H:%M")
+                it["push_failed"] = False
             self._save_queue()
-            _log(f"[PUSH_FAIL] #{item['id']} 推送失败（context_token 可能过期），已标记待补推")
+            _log(f"[DIGEST] ✅ 已汇总推送 {len(pending)} 条并标记 notified")
         else:
-            item["push_failed"] = False
+            for it in pending:
+                it["push_failed"] = True
             self._save_queue()
+            _log(f"[PUSH_FAIL] 汇总推送失败（context_token 可能过期），{len(pending)} 条标记待补推")
 
     async def _flush_failed_pushes(self):
-        """管理员发消息（token 已刷新）时，补推所有 push_failed 的积压消息。"""
-        failed = [it for it in self.queue if it.get("push_failed") and it.get("status") == "pending"]
-        if not failed:
-            return
-        _log(f"[PUSH_RETRY] 检测到 {len(failed)} 条待补推消息，开始自动补推...")
-        for item in failed:
-            try:
-                ok = await self._notify_review(item)
-                # _notify_review 内部会更新 push_failed 标记
-            except Exception as e:
-                logger.error(f"[review_mode] 补推失败 #{item.get('id')}: {e}")
-        _log(f"[PUSH_RETRY] 补推完成，剩余待补推: "
-             f"{sum(1 for it in self.queue if it.get('push_failed') and it.get('status') == 'pending')} 条")
+        """号主发消息（token 已刷新）时，补推积压消息（汇总形态一次推）。"""
+        # 补推队列里失败/未推送的消息：统一走汇总（成功即打 notified 标记，不再逐条弹通知）
+        try:
+            await self._hourly_digest(force=True)
+        except Exception as e:
+            logger.error(f"[review_mode] 汇总补推异常: {e}")
 
     async def _send_reply(self, session_id, message_type, content):
         """真正发送回复到原会话（通过 inbound 平台）。"""
